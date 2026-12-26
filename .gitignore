@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+clips/
+crossings*.json
+results.json
+roster.csv
+
+# Terraform
+terraform/.terraform/
+terraform/*.tfstate*
+terraform/*.tfvars
+!terraform/terraform.tfvars.example

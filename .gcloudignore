@@ -1,0 +1,11 @@
+.git
+.venv
+.env
+clips
+terraform
+docs
+tests
+crossings*.json
+results.json
+*.mp4
+__pycache__

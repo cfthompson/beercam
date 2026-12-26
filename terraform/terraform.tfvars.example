@@ -1,0 +1,5 @@
+project_id = "your-gcp-project-id"
+# region     = "us-east1"
+
+# Optional: $10/month budget with alerts at 50% and 100%.
+# billing_account_id = "012345-6789AB-CDEF01"
