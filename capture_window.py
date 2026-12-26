@@ -72,7 +72,7 @@ def main() -> int:
     p.add_argument("--source", default=os.getenv("VIDEO_SOURCE"),
                    help="RTSP URL, camera index, or video file")
     p.add_argument("--window",
-                   default=f"{os.getenv('RACE_WINDOW_START', '18:00')}-{os.getenv('RACE_WINDOW_END', '20:30')}",
+                   default=f"{os.getenv('RACE_WINDOW_START', '18:30')}-{os.getenv('RACE_WINDOW_END', '22:00')}",
                    help="race window HH:MM-HH:MM (local time)")
     p.add_argument("--ignore-window", action="store_true", help="record at any time (testing)")
     p.add_argument("--roi-x", nargs=2, type=float, metavar=("MIN", "MAX"),

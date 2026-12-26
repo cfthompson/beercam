@@ -13,6 +13,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from beercam_common import parse_clock
+
 KNOWN_CREDITS = {"roller_furling": "RF", "no_spinnaker": "NS"}
 STACKING_MODES = {"additive", "multiplicative"}
 
@@ -32,6 +34,39 @@ class Credit:
 
 
 @dataclass(frozen=True)
+class SeriesType:
+    """A kind of series (summer, winter): how boats split into divisions, and its schedule."""
+
+    kind: str
+    title: str
+    division_type: str  # "single" or "size_rating"
+    single_name: str | None
+    fast_name: str | None
+    slow_name: str | None
+    min_loa_ft: float | None
+    max_phrf: float | None
+    multihull_is_fast: bool
+    default_starts: dict[str, float]  # division name -> seconds since midnight
+    cutoff: float  # seconds since midnight. Boats finishing later are DNF.
+
+    @property
+    def divisions(self) -> list[str]:
+        if self.division_type == "single":
+            return [self.single_name]
+        return [self.slow_name, self.fast_name]
+
+    def division_for(self, boat: dict) -> str:
+        """Fast/Big if multihull, or LOA at least min_loa_ft and PHRF at most max_phrf."""
+        if self.division_type == "single":
+            return self.single_name
+        if self.multihull_is_fast and boat["multihull"]:
+            return self.fast_name
+        if boat["loa_ft"] >= self.min_loa_ft and boat["phrf"] <= self.max_phrf:
+            return self.fast_name
+        return self.slow_name
+
+
+@dataclass(frozen=True)
 class Rules:
     season: str | None
     method: str
@@ -39,6 +74,10 @@ class Rules:
     tcf_offset: float
     stacking: str
     credits: dict[str, Credit]
+    series_types: dict[str, SeriesType]
+
+    def division_for(self, kind: str, boat: dict) -> str:
+        return self.series_types[kind].division_for(boat)
 
 
 def load_rules(path: str) -> Rules:
@@ -72,6 +111,10 @@ def load_rules(path: str) -> Rules:
             divisions=tuple(divisions) if divisions else None,
         )
 
+    series_types = {k: _load_series_type(k, v) for k, v in data.get("series_types", {}).items()}
+    if not series_types:
+        sys.exit("rules.json needs a 'series_types' section")
+
     return Rules(
         season=data.get("season"),
         method=method,
@@ -79,7 +122,27 @@ def load_rules(path: str) -> Rules:
         tcf_offset=float(formula["offset"]),
         stacking=stacking,
         credits=credits,
+        series_types=series_types,
     )
+
+
+def _load_series_type(kind: str, spec: dict) -> SeriesType:
+    div = spec.get("divisions", {})
+    dtype = div.get("type")
+    if dtype == "single":
+        st = SeriesType(kind, spec.get("title", kind), "single", div["name"], None, None,
+                        None, None, False, {}, 0.0)
+    elif dtype == "size_rating":
+        st = SeriesType(kind, spec.get("title", kind), "size_rating", None, div["fast_name"],
+                        div["slow_name"], float(div["min_loa_ft"]), float(div["max_phrf"]),
+                        bool(div.get("multihull_is_fast", True)), {}, 0.0)
+    else:
+        sys.exit(f"series type {kind!r}: divisions.type must be 'single' or 'size_rating'")
+    starts = {name: parse_clock(t) for name, t in spec.get("default_starts", {}).items()}
+    if set(starts) != set(st.divisions):
+        sys.exit(f"series type {kind!r}: default_starts must list exactly {st.divisions}")
+    return SeriesType(**{**st.__dict__, "default_starts": starts,
+                         "cutoff": parse_clock(spec["cutoff"])})
 
 
 def base_tcf(rules: Rules, phrf: float) -> float:

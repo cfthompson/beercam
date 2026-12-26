@@ -12,11 +12,12 @@ clips (.mp4) ──> GCS bucket ──(object finalized)──> Eventarc ──>
 | File | Creates |
 |---|---|
 | `main.tf` | Provider, and the required APIs (Cloud Run, Vertex AI, Cloud Storage, Firestore, Eventarc, Cloud Build, Artifact Registry, plus Pub/Sub, Resource Manager and IAM as dependencies) |
-| `storage.tf` | `<project_id>-beercam-clips` bucket with a 30-day delete rule |
+| `storage.tf` | `<project_id>-beercam-clips` bucket (private) with a 30-day delete rule |
+| `site.tf` | `<project_id>-beercam-site` bucket, publicly readable, for the standings page |
 | `firestore.tf` | `(default)` Firestore database in Native mode |
 | `cloud_run.tf` | `beercam-worker` service account, Cloud Run v2 service (0 to 3 instances), Eventarc trigger |
 | `billing.tf` | Optional $10/month budget with 50% and 100% alerts |
-| `outputs.tf` | Bucket name, Cloud Run URL, service account email |
+| `outputs.tf` | Clips bucket, Cloud Run URL, service account email, site bucket and URL |
 
 ## Prerequisites
 
@@ -53,8 +54,8 @@ terraform apply -var project_id=my-project -var billing_account_id=012345-6789AB
 
 Find your billing account ID with `gcloud billing accounts list`.
 
-After apply, `terraform output` prints the bucket name, Cloud Run URL and service
-account email.
+After apply, `terraform output` prints the bucket names, Cloud Run URL, service account
+email and the public page address (`site_url`).
 
 If the first apply fails with a permissions error on Eventarc or Pub/Sub right after
 APIs are enabled, wait a minute and run `terraform apply` again. New API service
@@ -89,6 +90,11 @@ which accepts the event and does nothing.
 - **Firestore.** The region is fixed once created. The free tier applies to the
   `(default)` database, one per project. Collections (`roster`, `race_results`) appear
   on first write. The roster stores `phrf`, not `tcf`.
+- **The standings page is public.** `site.tf` makes the site bucket readable by anyone
+  with the URL (not listable). `python admin.py publish` writes the pages there. They show
+  boat names, sail numbers and results, never clip links. If an organization policy
+  blocks `allUsers`, the apply fails on that one resource. Ask the organization admin,
+  or skip public hosting and use `publish --out` instead.
 - **Clips expire.** Objects are deleted after `clip_retention_days` (30). Keep
   copies of anything you want longer, such as clips for a protest.
 - **The budget only alerts.** It emails billing admins at 50% and 100% of $10. It

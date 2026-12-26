@@ -11,3 +11,4 @@ terraform/.terraform/
 terraform/*.tfstate*
 terraform/*.tfvars
 !terraform/terraform.tfvars.example
+review/

@@ -1,71 +1,20 @@
 """Tests for the worker, rescoring and the clip ledger. No network or Firestore needed."""
 
 import os
-import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from fakes import ROOT, FakeStore, crossing
+
 os.environ.setdefault("CLIPS_BUCKET", "proj-beercam-clips")
-os.chdir(Path(__file__).resolve().parent.parent)  # worker loads rules.json from cwd
+os.chdir(ROOT)  # worker loads rules.json from cwd
 
 import firestore_store as fs  # noqa: E402
 import worker  # noqa: E402
-from score_race import load_roster  # noqa: E402
-from scoring_rules import load_rules  # noqa: E402
 
 BUCKET = "proj-beercam-clips"
-CLIP = "finish_20250614_184110.mp4"
-RULES = load_rules("rules.json")
-
-
-class FakeStore:
-    """In-memory stand-in for firestore_store.Store."""
-
-    def __init__(self, race_start="18:30:00"):
-        self._roster = load_roster("roster.example.csv")
-        self._race_start = race_start
-        self.results: dict[str, dict] = {}
-        self.clips: dict[str, dict] = {}
-
-    def roster(self):
-        return self._roster
-
-    def race_start(self, d):
-        return self._race_start
-
-    def claim_clip(self, clip_id, uri, max_attempts=3, lease_seconds=600):
-        verdict, attempts, write = fs.decide_claim(
-            self.clips.get(clip_id, {}), datetime.now(timezone.utc), max_attempts,
-            lease_seconds, uri)
-        if write:
-            self.clips.setdefault(clip_id, {}).update(write)
-        return verdict, attempts
-
-    def finish_clip(self, clip_id, status, error=None, crossings=None):
-        self.clips.setdefault(clip_id, {}).update(
-            {"status": status, "error": error, "crossings": crossings})
-
-    def replace_crossings(self, clip_uri, docs):
-        self.results = {k: v for k, v in self.results.items() if v["clip_uri"] != clip_uri}
-        self.results.update(docs)
-
-    def crossings_for_date(self, d):
-        return [{"id": k, **v} for k, v in self.results.items() if v["race_date"] == d]
-
-    def update_results(self, updates):
-        for k, v in updates.items():
-            self.results[k].update(v)
-
-
-def crossing(offset, sail=None, name=None, desc="x", conf="high", jacket=False):
-    return {
-        "crossing_offset_seconds": offset, "sail_number": sail, "boat_name": name,
-        "visual_description": desc, "confidence": conf, "overlap_warning": False,
-        "life_jacket_waved": jacket, "credit_notes": None,
-    }
+CLIP = "finish_20250614_190110.mp4"
 
 
 @pytest.fixture
@@ -99,26 +48,26 @@ def test_full_flow_scores_and_stores(store, client, monkeypatch):
     assert won["credit_percent"] == 6.0  # 2% furling (roster) + 4% no spinnaker
     assert won["clip_uri"] == f"gs://{BUCKET}/{CLIP}"
     assert won["place"] == 1
-    # 18:41:10 + 3 s - 18:30:00 = 673 s elapsed; 673 * 650/643 * 0.94 = 639.5
+    # Fast/Big starts 18:50:00. 19:01:10 + 3 s - 18:50:00 = 673 s; 673 * 650/643 * 0.94 = 639.5
+    assert won["division"] == "Fast/Big"
     assert won["elapsed_seconds"] == 673.0
     assert won["corrected_seconds"] == pytest.approx(639.5, abs=0.1)
     assert docs[12.0]["status"] == "PENDING_ID"
     assert store.clips[CLIP]["status"] == "done"
 
 
-def test_no_race_start_keeps_crossings_unscored(store, client, monkeypatch):
-    store._race_start = None
+def test_date_outside_any_series_stays_unscored(store, client, monkeypatch):
     monkeypatch.setattr(worker, "run_analysis", lambda uri: [crossing(3.0, sail="USA 1411")])
-    assert post(client).status_code == 200
+    assert post(client, "finish_20251001_190110.mp4").status_code == 200
     (doc,) = store.results.values()
-    assert doc["status"] == "NO_RACE_START"
+    assert doc["status"] == "NO_RACE"
     assert doc["corrected_seconds"] is None
 
 
 def test_second_clip_rescoring_flags_duplicate(store, client, monkeypatch):
     monkeypatch.setattr(worker, "run_analysis", lambda uri: [crossing(3.0, sail="USA 1411")])
-    post(client, "finish_20250614_184110.mp4")
-    post(client, "finish_20250614_184210.mp4")
+    post(client, "finish_20250614_190110.mp4")
+    post(client, "finish_20250614_190210.mp4")
     statuses = sorted(d["status"] for d in store.results.values())
     assert statuses == ["PENDING_ID", "SCORED"]
     dup = next(d for d in store.results.values() if d["status"] == "PENDING_ID")
@@ -127,7 +76,7 @@ def test_second_clip_rescoring_flags_duplicate(store, client, monkeypatch):
 
 @pytest.mark.parametrize("kwargs", [
     {"name": "notes.txt"},
-    {"name": "finish_20250614_184110.MOV"},
+    {"name": "finish_20250614_190110.MOV"},
     {"bucket": "someone-elses-bucket"},
     {"etype": "google.cloud.storage.object.v1.deleted"},
     {"name": "random_name.mp4"},
@@ -187,8 +136,8 @@ def test_roster_doc_validation():
         fs.roster_from_doc("sail-1", {"boat_name": "x"})
     ok = fs.roster_from_doc("sail-1274", {
         "boat_name": "A", "sail_number": "USA 1", "hull_color": "red", "sail_color": "white",
-        "division": "Spinnaker", "phrf": 93, "furling_credit_eligible": True})
-    assert ok["phrf"] == 93.0 and ok["furling_credit_eligible"] is True
+        "loa_ft": 30, "multihull": "no", "phrf": 93, "furling_credit_eligible": True})
+    assert ok["phrf"] == 93.0 and ok["multihull"] is False and ok["loa_ft"] == 30.0
 
 
 def test_roster_doc_id_is_stable():

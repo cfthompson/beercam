@@ -137,7 +137,7 @@ terraform plan      # shows what will be created. Nothing changes yet
 terraform apply     # type "yes" when asked
 ```
 
-Read the `plan` output once. You should see 24 resources to add (22 without the budget): 10 or 11 APIs, a bucket,
+Read the `plan` output once. You should see 26 resources to add (24 without the budget): 10 or 11 APIs, two buckets (clips, and the public page),
 a Firestore database, two service accounts, IAM bindings, a Cloud Run service, an
 Eventarc trigger and the budget. `apply` takes 3 to 6 minutes.
 
@@ -174,6 +174,7 @@ GOOGLE_GENAI_USE_VERTEXAI=true
 GOOGLE_CLOUD_PROJECT=beercam-yourname-2025
 GOOGLE_CLOUD_LOCATION=us-central1
 GEMINI_MODEL=gemini-2.5-flash
+SITE_BUCKET=beercam-yourname-2025-beercam-site   # from: terraform output site_bucket_name
 ```
 Leave `GEMINI_API_KEY` empty. The camera settings further down the file are covered in
 Step 10.
@@ -190,10 +191,8 @@ Clips over about 18 MB cannot be sent directly, so upload to the bucket and pass
 BUCKET=$(terraform -chdir=terraform output -raw clips_bucket_name)
 gcloud storage cp my_test_clip.mp4 gs://$BUCKET/
 
-python analyze_finish.py gs://$BUCKET/my_test_clip.mp4 \
-    --race-start 18:30:00 --video-start 18:41:10
+python analyze_finish.py gs://$BUCKET/my_test_clip.mp4 --video-start 19:01:10
 ```
-- `--race-start` is the wall-clock time the race started.
 - `--video-start` is the wall-clock time of the clip's first frame. Clips named by
   `capture_window.py` carry this in the filename, so you can leave it out for those.
 - A short clip may take 20 to 60 seconds. Output is saved to `crossings.json`.
@@ -202,14 +201,16 @@ Open `crossings.json` and compare it with the video. Check the times and the sai
 numbers. This is the most important test in the project, so do it on several clips
 before you rely on it.
 
-To score, check that `roster.csv` lists your real boats (sail number, colors,
-division, PHRF, and `furling_credit_eligible` yes or no). Review `rules.json` for this
-season (TCF formula, credit percentages, which divisions get the no-spinnaker
-credit). Then:
+To score, check that `roster.csv` lists your real boats (sail number, colors, LOA,
+multihull yes or no, PHRF, and `furling_credit_eligible` yes or no). Divisions are worked
+out from these. Review `rules.json` (TCF formula, credits, division limits, start times,
+cutoff). Then:
 ```bash
-python score_race.py crossings.json
+python score_race.py crossings.json              # summer rules. Add --kind winter for winter
 ```
-You get a table per division and a `results.json`. Rows marked `PENDING_ID` are boats
+Start times come from `rules.json` (summer: 18:45 Slow/Small, 18:50 Fast/Big), so a
+clip filmed at another time of day may show boats finishing "before the start". Use
+`--start Fast/Big=HH:MM:SS` to match your test. You get a table per division and a `results.json`. Rows marked `PENDING_ID` are boats
 the system could not identify. Rows with flags need a person to check them.
 
 If a result is wrong, fix the field in `crossings.json` and run `score_race.py` again.
@@ -234,22 +235,25 @@ Check it:
 gcloud run services describe beercam-worker --region us-east1 --format="value(status.latestReadyRevisionName)"
 ```
 
-## Step 8. Load the roster and set the race start
+## Step 8. Load the roster and add the series
 
-The worker reads the fleet from Firestore and the race start time from a per-date
-document. Put them there from your machine (the Python setup from Step 5 is needed):
+The worker reads the fleet and the schedule from Firestore. Put them there from your
+machine (the Python setup from Step 5 is needed):
 
 ```bash
 python admin.py seed-roster roster.csv            # add --prune to drop boats not in the CSV
-python admin.py set-race-start 18:30:00           # for today. Use --date YYYY-MM-DD otherwise
+python admin.py add-series 2025-summer --kind summer --start 2025-03-14 --end 2025-09-26
+python admin.py add-series 2025-winter --kind winter --start 2025-11-02 --end 2026-03-08
+python admin.py list-series
 ```
 
-Dates come from clip file names (`finish_YYYYMMDD_HHMMSS.mp4`), and both the file
-names and the race start use the clock of the machine that records. Use the same
-local time for both.
+Exact series dates change every year, so add each year's series as the dates are
+announced. Series cannot overlap. A clip whose date is outside every series is stored
+with status `NO_RACE` and is scored as soon as a series covers the date.
 
-You can set the race start before or after clips arrive. Clips that arrive first are
-stored as `NO_RACE_START` and are scored the moment you set it.
+Start times come from `rules.json` (see the README). Dates come from clip file names
+(`finish_YYYYMMDD_HHMMSS.mp4`), and both the file names and the start times use the
+local clock of the machine that records.
 
 ## Step 9. Test the whole chain
 
@@ -313,24 +317,81 @@ Keep the file names unchanged. The name carries the clip's start time.
 
 ## Step 11. A race night, start to finish
 
-1. Before the race: `python admin.py seed-roster` if the fleet changed, then
-   `python admin.py set-race-start HH:MM:SS` once the start gun time is known.
-2. Start `python capture_window.py` before the first boat.
-3. After the finishes, upload the clips: `gcloud storage cp clips/*.mp4 gs://$BUCKET/`
-4. Wait a minute or two, then `python admin.py standings`.
-5. Review before posting. Look at every row with flags, and every `PENDING_ID` row.
-   Compare against the clip. The `clip_uri` field in `race_results` links each row to
-   its video.
-6. Fix mistakes in the Firestore console or by editing the roster and rerunning
-   `admin.py standings`. For example, adding a missing boat to `roster.csv`, then
-   `seed-roster` and `standings`, resolves its `PENDING_ID` rows. Rescoring never
-   calls Gemini, so it costs nothing.
+**Before the race**
+1. Update the roster if the fleet changed: `python admin.py seed-roster`. Guests need a
+   roster row, or their finish stays `PENDING_ID`.
+2. If the start is postponed or moved, tell the system:
+   `python admin.py set-start --division Fast/Big 19:10:00` (use `--date` for another
+   day, and `set-cutoff` if the cutoff changes). Summer has two divisions, so
+   `--division` is required. Winter has one, so it is not.
+3. Start `python capture_window.py` before the first boat. Set `RACE_WINDOW_START` and
+   `RACE_WINDOW_END` in `.env` to cover the first start through the cutoff (the
+   example file explains the summer and winter values).
 
-Known limits: if two clips finish processing at the same moment, a rescore can briefly
-show stale rows. Run `python admin.py standings` again to reconcile. Manually
-correcting a Gemini misread (a wrong sail number, say) means editing the `detected`
-field of the document in the console, then running `standings`, because rescoring
-rebuilds all computed fields from `detected`.
+**After the finishes**
+4. Upload the clips: `gcloud storage cp clips/*.mp4 gs://$BUCKET/`
+5. Wait a minute or two, then `python admin.py standings`.
+6. Decide who was racing. Every boat that crossed the line is scored unless you say
+   otherwise.
+   - **Start list.** Ask the course caller who started, in whatever way is easiest: a
+     voice memo, a photo of a sign-in sheet, or a text message. Save it on your
+     computer and run:
+     ```bash
+     python admin.py parse-entries start_memo.m4a
+     python admin.py parse-entries --text "Second Wind, Gust Buster and 5518 started"
+     ```
+     It prints the boats it heard, how each matched the roster, anything it could not
+     match, and other remarks (such as "Gust Buster retired"). Check that, answer `y`
+     to save, and fix anything unmatched with `set-entries --add`. Use `--add` to add to
+     an earlier list instead of replacing it. A list is the only way a boat that
+     started and retired becomes a DNF.
+   - **Stills.** Run `python admin.py review` and open the page it names (under
+     `review/DATE/index.html`). It shows three stills for each crossing that needs a
+     look, what Gemini saw, and the command for each decision.
+   - **Possible non-racers.** A boat flagged `possible_non_racer` looks like it was not
+     racing. After looking at the stills, `python admin.py exclude "USA 5518"` if it was
+     daysailing, or `python admin.py confirm "USA 5518"` if it was racing. Finalizing
+     is blocked until every flagged boat is resolved. Add `--undo` to reverse either.
+   - **A boat the video missed.** If someone saw a boat finish that the system did not,
+     add it: `python admin.py add-finish "USA 1274" 19:01:13.5`. Use the finish time on
+     the clock for that day, with optional decimals. Add `--no-spinnaker` if the boat
+     waved a life jacket, and `--note "seen from the committee boat"` to say why. The
+     furling credit comes from the roster as usual. The boat is scored like any other
+     and marked `added_by_hand`. A boat finishes only once, so if it already has a
+     wrong crossing, `dismiss` that one first. To remove an added finish, `dismiss` its
+     Event ID (printed when you add it).
+   - **Strangers.** An unidentified crossing that is not a racer (a daysailer not in the
+     roster): `python admin.py dismiss EVENT_ID`, using the Event column of the
+     `PENDING_ID` table.
+7. Review the rest. Look at every row with flags and every `PENDING_ID` row. Compare
+   against the clip. The `clip_uri` field in `race_results` links each row to its video.
+   To resolve a `PENDING_ID` row for a real racer, add the boat to `roster.csv`, run
+   `seed-roster`, then `standings`. Rescoring never calls Gemini, so it costs nothing.
+8. Freeze the race and update the public page:
+   `python admin.py finalize --publish`.
+   - It refuses while a finisher is unidentified. Use `--drop-pending` to finalize
+     without them, or `dismiss` the ones that are not racers.
+   - It refuses without an entry list, because DNFs cannot be known. If nobody has a
+     list, use `--no-entries`. Then only boats that finished count as entered, and
+     boats that started and retired are not recorded. The public page says "Start list:
+     not recorded" for that race.
+   - Boats on the entry list that did not finish, or finished after the cutoff, are
+     recorded as DNF.
+9. Made a mistake? `python admin.py reopen`, fix it, and finalize again.
+
+**Any time**
+- `python admin.py series-standings 2025-summer` prints standings and statistics.
+- `python admin.py publish` updates the public page. The address is
+  `terraform output site_url`. `python admin.py publish --out site/` writes the pages
+  to a local folder so you can look at them first.
+
+Manually correcting a Gemini misread (a wrong sail number, say) means editing the
+`detected` field of the document in the Firestore console, then running `standings`,
+because rescoring rebuilds all computed fields from `detected`.
+
+Known limit: if two clips finish processing at the same moment, a rescore can briefly
+show stale rows. Run `python admin.py standings` again to reconcile. Finalizing always
+rescores first.
 
 ## Step 12. Cost control and cleanup
 
@@ -370,8 +431,18 @@ rebuilds all computed fields from `detected`.
 | Budget creation fails with a permission error | You need Billing Account Administrator on the billing account. Leave `billing_account_id` empty to skip the budget, and set the alert in the console instead. |
 | `gcloud run deploy --source` fails with `PERMISSION_DENIED` during the build | Newer projects do not let the default build account build. Grant it: `PN=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')` then `gcloud projects add-iam-policy-binding $PROJECT_ID --member=serviceAccount:$PN-compute@developer.gserviceaccount.com --role=roles/cloudbuild.builds.builder`, wait a minute, and deploy again. |
 | Worker logs `skipped: ... has no timestamp in its name` | The clip is not named `finish_YYYYMMDD_HHMMSS.mp4`. Rename it and re-upload. |
-| `admin.py standings` says no race start is set | Run `python admin.py set-race-start HH:MM:SS --date YYYY-MM-DD` for the clip's date. |
-| Rows in `race_results` have `status: NO_RACE_START` | Same as above. They are scored when the race start is set. |
+| `admin.py` says `No series covers <date>` | Add the series with `admin.py add-series`. Clips already stored with status `NO_RACE` are scored once a series covers their date. |
+| `finalize` says finishers are unidentified | Add the boats to the roster and run `seed-roster` and `standings`, or finalize with `--drop-pending`. |
+| `finalize` says no entry list | Run `set-entries`, or finalize with `--no-entries`. |
+| `set-entries` rejects a sail number | It is not in the roster. Add it to `roster.csv` and run `seed-roster`. |
+| `add-finish` says a boat is not in the roster | Add it to `roster.csv` and run `seed-roster`. |
+| An added finish shows as a duplicate | The boat already has another crossing that day. `dismiss` the wrong one (the warning prints its Event ID). |
+| `finalize` says the video suggests boats were not racing | Run `admin.py review`, look at the stills, then `exclude` or `confirm` each boat. |
+| `parse-entries` lists a boat under "Needs a person" | It is not in the roster, the name is too far from any roster name, or it matched two boats. Fix the roster or use `set-entries --add "USA 1301"`. |
+| `parse-entries` says HEIC is not supported | Convert the photo to JPEG, or switch the phone camera to "Most Compatible" format. |
+| `review` shows "No frames" | The clip was not in `clips/` and could not be downloaded. Run it where the clips are, or check access to the clips bucket. |
+| Boats show `finished_before_start` | The crossing is earlier than the boat's division start. Check the start times with `show-race`, and the clip's start time in its file name. |
+| `terraform apply` fails making the public bucket readable | An organization policy (domain restricted sharing) may forbid `allUsers`. Ask the organization admin, or host the page elsewhere with `publish --out`. |
 | A clip shows `failed` in the `clips` collection | Read its `error` field. After fixing the cause, use `admin.py reset-clip` and rewrite the object (Step 9). |
 | Worker logs `Unparseable model output` | Gemini returned something that did not match the schema. It retries up to 3 attempts, then marks the clip failed. |
 | Worker returns 403 from Vertex AI or Firestore | Terraform grants `aiplatform.user` and `datastore.user` to `beercam-worker`. Check `gcloud run services describe beercam-worker --region us-east1` shows that service account. |

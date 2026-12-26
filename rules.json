@@ -14,7 +14,36 @@
     },
     "no_spinnaker": {
       "percent": 4.0,
-      "applies_to_divisions": ["Spinnaker"]
+      "applies_to_divisions": null
+    }
+  },
+  "series_types": {
+    "summer": {
+      "title": "Friday Night Beercans",
+      "divisions": {
+        "type": "size_rating",
+        "fast_name": "Fast/Big",
+        "slow_name": "Slow/Small",
+        "min_loa_ft": 29,
+        "max_phrf": 172,
+        "multihull_is_fast": true
+      },
+      "default_starts": {
+        "Slow/Small": "18:45:00",
+        "Fast/Big": "18:50:00"
+      },
+      "cutoff": "22:00:00"
+    },
+    "winter": {
+      "title": "Sunday Chowder Series",
+      "divisions": {
+        "type": "single",
+        "name": "Fleet"
+      },
+      "default_starts": {
+        "Fleet": "13:00:00"
+      },
+      "cutoff": "17:00:00"
     }
   }
 }

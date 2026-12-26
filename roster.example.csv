@@ -1,7 +1,8 @@
-boat_name,sail_number,hull_color,sail_color,division,phrf,furling_credit_eligible
-Gust Buster,USA 1274,navy,white,Spinnaker,93,yes
-Second Wind,USA 1411,red,white,Spinnaker,93,yes
-Bad Decision,USA 782,black,yellow,Spinnaker,69,yes
-Lazy Daze,USA 5518,white,blue,Non-Spinnaker,177,yes
-Knot Today,USA 3302,green,white,Non-Spinnaker,160,no
-Slow Roll,USA 4096,teal,tan,Non-Spinnaker,171,no
+boat_name,sail_number,hull_color,sail_color,loa_ft,multihull,phrf,furling_credit_eligible
+Gust Buster,USA 1274,navy,white,34.5,no,93,yes
+Second Wind,USA 1411,red,white,34.5,no,93,yes
+Bad Decision,USA 782,black,yellow,24,no,69,yes
+Hull Yeah,USA 2727,silver,orange,27,yes,108,no
+Knot Today,USA 3302,green,white,33,no,160,no
+Slow Roll,USA 4096,teal,tan,28,no,171,no
+Lazy Daze,USA 5518,white,blue,30,no,177,yes

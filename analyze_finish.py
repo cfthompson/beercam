@@ -4,14 +4,14 @@
 Sends a finish-line clip (local file or gs:// URI) to Gemini and writes every
 boat crossing it as structured JSON.
 
-Gemini only knows time *within the clip*. To turn that into race elapsed time
-we also need the wall-clock time at which the clip starts. capture_window.py
-encodes that in the file name (finish_YYYYMMDD_HHMMSS.mp4); for any other file,
-pass --video-start.
+Gemini only knows time *within the clip*. To turn that into a wall-clock finish time we
+also need the time at which the clip starts. capture_window.py encodes it in the file
+name (finish_YYYYMMDD_HHMMSS.mp4); for any other file, pass --video-start. Start times
+and elapsed time are worked out later, in scoring.
 
 Examples:
-    python analyze_finish.py clips/finish_20250614_183512.mp4 --race-start 18:30:00
-    python analyze_finish.py gs://my-bucket/finish.mp4 --race-start 18:30:00 --video-start 18:41:10
+    python analyze_finish.py clips/finish_20250614_183512.mp4
+    python analyze_finish.py gs://my-bucket/finish.mp4 --video-start 18:41:10
 """
 
 from __future__ import annotations
@@ -73,6 +73,17 @@ class CrossingEvent(BaseModel):
         "life jacket (PFD) within about 3 seconds before or after this boat's bow "
         "crosses the line. A life jacket merely being worn does not count."
     )
+    racing_status: Literal["racing", "not_racing", "unclear"] = Field(
+        description="Whether the boat looks like it is racing. 'not_racing' only if the "
+        "visible cues point away from racing: fenders hung over the side, no sails set "
+        "while moving (under engine), sails furled or lowered, a relaxed crew not trimming "
+        "or hiking, bimini or awning up. 'racing' if sails are trimmed for speed, a "
+        "spinnaker is set, or crew are working the boat or waving a life jacket. "
+        "'unclear' when you cannot tell, which is the right answer for most distant boats."
+    )
+    racing_notes: Optional[str] = Field(
+        description="One short sentence naming the cues behind racing_status, or null."
+    )
     credit_notes: Optional[str] = Field(
         description="One short sentence on what was seen that supports "
         "life_jacket_waved, or null."
@@ -97,8 +108,14 @@ Rules:
   start of the video (0.0), to a tenth of a second. Do not use the time the boat
   first appears or the time its stern clears the line.
 - Include only boats that actually cross the line. Boats that sail near, tack away,
-  or are merely visible in the background do not count. Ignore the committee boat,
-  mark-set boats, powerboats and spectator vessels unless they are racing.
+  or are merely visible in the background do not count.
+- Only sailboats can be in this race: monohulls and multihulls with a mast and sails
+  (including foiling sailboats, and sailboats whose sails are down or furled and are
+  being motored). Never report any of these, even if they cross the line: the committee
+  boat and mark-set boats, powerboats, fishing boats, ferries and spectator boats, jet
+  skis, kayaks, canoes, rowing shells, stand up paddleboards, e-foils and other
+  motorized or hydrofoil boards, windsurfers, wing foils and kiteboards. If you are
+  unsure whether a craft is a sailboat, do not report it.
 - Poor light is normal. For silhouetted, backlit or glare-affected boats, use hull
   shape, rig, sail shape, spinnaker color and class cues to describe the boat. Say
   in visual_description that the boat was silhouetted. Lower the confidence.
@@ -112,6 +129,11 @@ Rules:
   finishes. Attribute the signal to the boat whose crew is waving it. Default to
   false. When boats overlap and you cannot tell which crew waved it, say so in
   credit_notes and set overlap_warning.
+- racing_status: some boats that cross the line are not racing (daysailers, boats
+  motoring home). Judge only from what you can see and never from how fast the boat is.
+  Use "not_racing" for clear cues such as fenders out or no sails up while moving. Use
+  "unclear" when unsure. A boat whose crew waves a life jacket is racing. This is only
+  a hint for a human reviewer, so do not drop a boat from the list because of it.
 - confidence: "high" means the crossing time and the boat's identity are both
   clear. "medium" means one of them is uncertain. "low" means either is a best
   effort.
@@ -226,8 +248,6 @@ def main() -> int:
     load_dotenv()
     p = argparse.ArgumentParser(description="Detect finish-line crossings with Gemini.")
     p.add_argument("video", help="local video path or gs:// URI")
-    p.add_argument("--race-start", required=True, metavar="HH:MM:SS",
-                   help="wall-clock time of the race start, e.g. 18:30:00")
     p.add_argument("--video-start", metavar="HH:MM:SS",
                    help="wall-clock time at the first frame of the video "
                    "(default: parsed from a capture_window.py file name)")
@@ -244,7 +264,6 @@ def main() -> int:
     if not video_start:
         p.error("cannot infer the video's start time from its name; pass --video-start")
     try:
-        parse_clock(args.race_start)
         parse_clock(video_start)
     except ValueError as e:
         p.error(str(e))
@@ -259,7 +278,6 @@ def main() -> int:
     result = {
         "video": args.video,
         "model": args.model,
-        "race_start": args.race_start,
         "video_start": video_start,
         "crossings": crossings,
     }
